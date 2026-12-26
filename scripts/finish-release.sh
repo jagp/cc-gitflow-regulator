@@ -39,7 +39,8 @@
 # Configuration: CC_GITFLOW_REGULATOR_BASE, the two merge modes above,
 #   CC_GITFLOW_REGULATOR_CHANGELOG / gitflow.release.changelog,
 #   CC_GITFLOW_REGULATOR_GH_RELEASE / gitflow.release.githubRelease,
-#   gitflow.testCommand
+#   CC_GITFLOW_REGULATOR_PR_OPENED_COMMAND / gitflow.release.prOpenedCommand
+#     (run once the PR into production is open), gitflow.testCommand
 set -u
 
 branch_type="${1:-}"; mode="${2:-}"
@@ -355,6 +356,7 @@ if [ "$landed" = 0 ]; then
   # 2a. production_mode pr: production is merged on GitHub, not here.
   #     - push the branch (on a re-run, that updates the open PR)
   #     - open the PR into production, or reuse the open one
+  #     - run the user's prOpenedCommand, if set (common.sh after_release_pr)
   #     - delete the local branch: origin and the PR hold it now, and a
   #       local copy lingers once release automation finishes the release
   #       on GitHub (issue #9). Only when origin has every commit; the
@@ -370,6 +372,7 @@ if [ "$landed" = 0 ]; then
 ---
 Opened by \`/finish-$branch_type\`. **Merge this with a merge commit** (not squash or rebase), then run \`/finish-$branch_type\` again: it tags the merge as \`$tag\` and carries on. If something else finishes releases for this repo, it stops once \`$tag\` is on origin." \
       || fail "gh pr create failed — $branch is pushed; open a PR into $production by hand"
+    after_release_pr "$branch"
     if [ "$(G rev-parse "$branch")" = "$(G rev-parse -q --verify "refs/remotes/origin/$branch")" ] \
        && W switch -q "$merge_back_into" 2>/dev/null && G branch -D "$branch" >/dev/null 2>&1; then
       echo "ok: deleted the local $branch — origin holds it (git switch $branch brings it back to make changes)"

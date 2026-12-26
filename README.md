@@ -89,6 +89,7 @@ All optional, via environment variables (e.g. the `"env"` block in
 | `CC_GITFLOW_REGULATOR_FEATURE_MERGE`  | `push`                    | How `/finish-feature` lands a feature on its base: `push` merges here and pushes the base, `local` merges here and pushes nothing, `pr` pushes the branch and opens a GitHub PR instead. |
 | `CC_GITFLOW_REGULATOR_RELEASE_MERGE`  | `pr`                      | How `/finish-release` and `/finish-hotfix` land on `main`: same three values. The highest-stakes merge, so it waits for a PR by default. |
 | `CC_GITFLOW_REGULATOR_BACK_MERGE`     | `push`                    | How a finished release or hotfix is merged back into `develop` (or the open `release/*`): same three values; its PR goes from `main`. |
+| `CC_GITFLOW_REGULATOR_PR_OPENED_COMMAND` | (none)                | A command to run once the release or hotfix PR into `main` is open or updated, for example to start release automation. It gets the branch name in `GITFLOW_PR_BRANCH`. If it fails, finish only warns. |
 | `CC_GITFLOW_REGULATOR_CHANGELOG`      | on                        | Release commands draft, require and date a `CHANGELOG.md` entry. `0` turns that off; release notes then come from the commit list.            |
 | `CC_GITFLOW_REGULATOR_GH_RELEASE`     | on                        | Publishing a release also creates its GitHub Release page with `gh`. `0` turns that off.                                                        |
 | `CC_GITFLOW_REGULATOR_PRUNE`          | on                        | The session-start hook deletes local branches whose work origin already holds. `0` turns it off (per repo: `git config gitflow.prune false`). |
@@ -276,7 +277,8 @@ Nothing is sent anywhere.
 Per-repo switches (git config) mirror the variables above:
 `gitflow.release.changelog false`, `gitflow.release.githubRelease false`,
 `gitflow.feature.merge`, `gitflow.release.merge`,
-`gitflow.release.backMerge` (each `pr`, `push` or `local`).
+`gitflow.release.backMerge` (each `pr`, `push` or `local`),
+`gitflow.release.prOpenedCommand "<command>"`.
 
 **Tests.** The commands find a project's tests on their own: `npm`/`pnpm`/
 `yarn`/`bun` `test` scripts, pytest, `cargo test`, `go test`, a Makefile

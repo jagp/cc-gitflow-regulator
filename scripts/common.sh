@@ -165,6 +165,21 @@ open_pr() {
   echo "ok: opened PR $url"
 }
 
+# after_release_pr <branch>: run the user's own command now that the PR from
+# <branch> into production is open (or was updated), so release automation can
+# start at once instead of finding the PR on its next schedule:
+#   CC_GITFLOW_REGULATOR_PR_OPENED_COMMAND, else gitflow.release.prOpenedCommand
+# Unset (the default): nothing runs. The command gets the branch in
+# GITFLOW_PR_BRANCH. The PR is open either way, so a failure only warns.
+after_release_pr() {
+  local command output code
+  command="${CC_GITFLOW_REGULATOR_PR_OPENED_COMMAND:-$(G config --get gitflow.release.prOpenedCommand 2>/dev/null)}"
+  [ -n "$command" ] || return 0
+  output="$(cd "$root" && GITFLOW_PR_BRANCH="$1" bash -c "$command" 2>&1)"; code=$?
+  if [ "$code" = 0 ]; then echo "ok: ran gitflow.release.prOpenedCommand"
+  else echo "warn: gitflow.release.prOpenedCommand failed (exit $code): $(printf '%s' "$output" | tail -1)"; fi
+}
+
 # production_branch: where releases land and get tagged. git-flow's own
 # setting (gitflow.branch.master) wins when it names a branch that exists.
 production_branch() {
