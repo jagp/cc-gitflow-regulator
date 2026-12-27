@@ -70,6 +70,10 @@ This plugin gives Claude the tools he should have had all along, and the hooks t
   "Finish Feature" for you: `--no-ff` merge into the branch's base (PR route
   on conflicts), push the base to origin, remove the worktree and delete the
   local branch, then ask before deleting the branch on origin.
+- **Land many branches at once** — `/land-features` merges every finished
+  feature branch onto one new branch, runs your tests on the result, and holds
+  back only the branches that conflict or break it. See
+  [Landing many branches](#landing-many-branches-land-features).
  - **Hung Sessions** -- cleaning up features is a breeze, even when multiple sub-
   agents have touched code, each leaving behind a worktree, a session, possibly 
   a daemon, all of which need to be handled differently and lock uyp a filesystem if
@@ -126,6 +130,7 @@ All optional, via environment variables (e.g. the `"env"` block in
 | `CC_GITFLOW_REGULATOR_BACK_MERGE`     | `push`                    | How a finished release or hotfix is merged back into `develop` (or the open `release/*`): same three values; its PR goes from `main`. |
 | `CC_GITFLOW_REGULATOR_CHANGELOG`      | on                        | Release commands draft, require and date a `CHANGELOG.md` entry. `0` turns that off; release notes then come from the commit list.            |
 | `CC_GITFLOW_REGULATOR_GH_RELEASE`     | on                        | Publishing a release also creates its GitHub Release page with `gh`. `0` turns that off.                                                        |
+| `CC_GITFLOW_REGULATOR_LOCK_WAIT`      | `600`                     | Seconds a `/finish-feature` waits for another one that is using the main checkout before it refuses. |
 | `CC_GITFLOW_REGULATOR_PRUNE`          | on                        | The session-start hook deletes local branches whose work origin already holds. `0` turns it off (per repo: `git config gitflow.prune false`). |
 
 ## Starting a branch: `/start-feature`
@@ -232,6 +237,10 @@ A branch that exists only on origin (a background session pushed it without
 ever creating a local branch) is adopted local-first: finish creates the
 local branch from `origin/<branch>` before merging.
 
+**Many finishes at once.** Agents that finish at the same moment take turns:
+each finish holds a lock on the main checkout, and the others wait for it. A
+lock whose process died is taken over.
+
 **What reaches origin, exactly:** the base branch after a clean merge (unless
 switched off), the feature branch on a conflict (for its PR), and a delete of
 `origin/<branch>` only after you say yes. Never a force push.
@@ -241,6 +250,35 @@ changes or a merge in progress, or if the branch is held by a worktree the
 plugin doesn't manage. It never stops the session it is running in, or any
 job when several match the worktree, and it refuses to remove a detached
 worktree whose HEAD holds commits not yet in the base or the branch.
+
+## Landing many branches: `/land-features`
+
+```
+/land-features [branch...] [--base <branch>] [--into <name>]
+```
+
+For when a couple of dozen agents finish together. Many branches in, one tested
+branch out (all logic lives in `scripts/land-features.sh`; `plan` is read-only):
+
+1. Picks every local feature branch with commits `develop` lacks, or the ones
+   you name. A branch whose worktree still has uncommitted files is held back.
+2. Works in a temporary worktree. Your main checkout, the branches and their
+   worktrees are not touched, even with changes in them.
+3. Runs your tests on the base first. If they already fail there, it stops,
+   since they could not tell a good branch from a bad one. Tests that need setup
+   in a fresh checkout get it from
+   `git config gitflow.testCommand "npm ci && npm test"`.
+4. Merges every branch with `--no-ff`. One that conflicts is held back, with
+   its conflicting files named.
+5. Runs the tests on the result. If they fail although git merged cleanly, it
+   searches the merges for the branch that broke them, holds it back, and goes
+   on without it. All branches good means two test runs in total.
+6. Hands back `landing/<date>-<time>` and one `landed:` or `held:` line per
+   branch.
+
+Nothing is pushed. Look the landing branch over, then `/finish-feature
+landing/<...>` merges it into the base. It does not resolve conflicts, and it
+trusts your tests: a test that fails at random can get a good branch held back.
 
 ## Releases and hotfixes
 
@@ -328,6 +366,8 @@ bash tests/hooks.sh
 bash tests/common.sh
 bash tests/start-feature.sh
 bash tests/finish-feature.sh
+bash tests/parallel-finish.sh # 24 finishes at the same moment
+bash tests/land-features.sh   # 24 branches onto one tested branch
 bash tests/start-release.sh
 bash tests/finish-release.sh
 bash tests/stalled-jobs.sh    # Windows only; skips elsewhere
