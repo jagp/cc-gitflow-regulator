@@ -4,15 +4,25 @@
 
 ### Added
 
-- many branches onto one tested branch
-- run a command once the release PR is open
+- `/land-features` merges every finished feature branch in a temporary
+  worktree and runs the project's tests on the result, so you get one tested
+  branch. A branch that conflicts, or that breaks the tests, is held back and
+  named, and the rest land. Your checkout and the feature branches are not
+  touched, and nothing is pushed.
+- `gitflow.release.prOpenedCommand` (or
+  `CC_GITFLOW_REGULATOR_PR_OPENED_COMMAND`): a command of yours that
+  `/finish-release` and `/finish-hotfix` run once the PR into main is open or
+  updated, for example to start release automation. Off by default; if it
+  fails, finish only warns.
 
 ### Fixed
 
-- take the finish lock with a redirect, not mkdir
-- sit out refs that git's own maintenance locks
-- check the finish lock five times a second
-- parallel finishes take turns instead of colliding
+- Several `/finish-feature` runs at the same moment take turns instead of
+  colliding. Before, most of them failed, some reported conflicts that did not
+  exist, and the main checkout could be left with uncommitted changes. A run
+  waits up to `CC_GITFLOW_REGULATOR_LOCK_WAIT` seconds (default 600).
+- A merge that fails without a conflicted file stops with git's own message
+  instead of being reported as a conflict and pushed for a PR.
 
 ## 1.3.0 — 2026-11-15
 

@@ -4,7 +4,7 @@
 
 # cc-gitflow-regulator
 
-v1.3.0
+v1.4.0
 
 GitFlow guardrails for Claude Code — handling the inevitable conflicts that 
 arise when Claude agents (and subagents) try to work in a repo structured
