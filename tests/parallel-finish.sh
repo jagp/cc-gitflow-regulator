@@ -11,7 +11,11 @@ for i in $(seq "$N"); do fin finish "feature/f$i" > "$SCRATCH/out.$i" 2>&1 & don
 echo "info: $(landed develop) of $N on develop, $(landed origin/develop) of $N on origin/develop," \
   "$(grep -l '^conflict:' "$SCRATCH"/out.* | wc -l | tr -d ' ') reported as conflicts," \
   "$(git status --porcelain -uno | wc -l | tr -d ' ') uncommitted change(s) in the main checkout"
-for f in $(grep -Lx exit=0 "$SCRATCH"/out.*); do sed "s|^|FAIL  ${f##*/}: |" "$f"; done   # what went wrong, for the log
+if [ "$(landed develop)" != "$N" ]; then   # say what went wrong, briefly: a CI log keeps few lines
+  echo "FAIL  messages: $(grep -hE '^(error|git|warn|conflict):' "$SCRATCH"/out.* | sort | uniq -c | sort -n | cut -c1-160 | tr '\n' ';')"
+  echo "FAIL  dirty: $(git status --porcelain -uno | tr '\n' ';')  HEAD: $(git log --oneline -1)"
+  echo "FAIL  reflog: $(git reflog -4 --format='%h %gs' | tr '\n' ';')"
+fi
 check "all $N land on develop" '[ "$(landed develop)" = "$N" ]'
 check "all $N reach origin" '[ "$(landed origin/develop)" = "$N" ]'
 check "every run exits 0" '[ "$(grep -lx exit=0 "$SCRATCH"/out.* | wc -l)" -eq "$N" ]'
