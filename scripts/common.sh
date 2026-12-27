@@ -23,6 +23,10 @@
 #   production_branch          gitflow.branch.master if set, else main, else master
 #   integration_branch         CC_GITFLOW_REGULATOR_BASE if set, else gitflow.branch.develop, else develop, else dev
 #   long_lived_branches        every name a branch's work may rest in for good
+#   steady_git                 make this script's git calls sit out ref locks
+#   create_new <file> <text>   create a file only if absent; one winner in a race
+#   lock_main_checkout         wait for our turn to change the main checkout
+#   ensure_worktrees_excluded  keep .claude/worktrees/ out of the index
 #   require_clean_tree <dir>   refuse when tracked files have uncommitted changes
 #   shell_test_suites <dir>    the *.sh test scripts in tests/ or test/
 #   detect_tests <dir>         one "test: <command>   (from <signal>)" line per runner
@@ -212,6 +216,64 @@ integration_branch() {
 # Used by finish-feature.sh (cleanup) and prune-merged.sh (session pruning).
 long_lived_branches() {
   echo "develop dev main master ${CC_GITFLOW_REGULATOR_BASE:-}"     "$(G config --get gitflow.branch.develop 2>/dev/null)" "$(G config --get gitflow.branch.master 2>/dev/null)"
+}
+
+# steady_git: settings for every git call this script makes from here on.
+#   - git starts maintenance (gc, pack-refs) by itself after merges and fetches,
+#     and newer versions detach it: it then locks refs at a random later moment,
+#     and the next merge fails. Keep it in the foreground, so it ends with the
+#     command that started it.
+#   - someone else's (an agent committing in its worktree) can still hold a ref:
+#     wait up to 10s for it, instead of git's 0.1s (1s for packed refs).
+# Passed by environment (git 2.31+), added after any the caller already set.
+steady_git() {
+  local setting n="${GIT_CONFIG_COUNT:-0}"
+  for setting in maintenance.autoDetach=false gc.autoDetach=false \
+                 core.filesRefLockTimeout=10000 core.packedRefsTimeout=10000; do
+    export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
+    n=$((n + 1))
+  done
+  export GIT_CONFIG_COUNT="$n"
+}
+
+# create_new <file> <text>: create <file>, only if it is not there yet. Of many
+# processes trying at once, exactly one succeeds. This is bash's own noclobber
+# redirect, not mkdir: the Rust mkdir (uutils, Ubuntu 25.10 on) can report
+# success to two at once. flock is missing on macOS and Git Bash.
+create_new() { (set -C; echo "$2" > "$1") 2>/dev/null; }
+
+# lock_main_checkout: one finish at a time. Finishing switches, merges and
+# pushes in the ONE main checkout, so agents finishing at the same moment
+# would trip over each other's half-done merge. Each takes this lock (a file
+# holding its pid) and the rest wait, up to CC_GITFLOW_REGULATOR_LOCK_WAIT
+# seconds (default 600). Released on exit.
+#   - a lock whose holder died is taken over
+#   - the takeover has its own guard file: without it, two waiters could both
+#     see the dead pid, and the slower one would delete the faster one's NEW lock
+lock_main_checkout() {
+  local lock="$common_dir/cc-gitflow-finish.lock" began="$SECONDS" told=0 holder
+  local limit="${CC_GITFLOW_REGULATOR_LOCK_WAIT:-600}"
+  until create_new "$lock" "$$"; do
+    holder="$(cat "$lock" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && create_new "$lock.takeover" "$$"; then
+      [ "$(cat "$lock" 2>/dev/null)" = "$holder" ] && rm -f "$lock"
+      rm -f "$lock.takeover"
+      continue
+    fi
+    [ $((SECONDS - began)) -lt "$limit" ] \
+      || fail "another finish (process ${holder:-unknown}) has held the main checkout for ${limit}s — run this again once it is done; if nothing is running, delete $lock and $lock.takeover"
+    [ "$told" = 0 ] && echo "ok: another finish is using the main checkout — waiting for it"
+    told=1; sleep 0.2
+  done
+  finish_lock="$lock"
+  trap 'rm -f "$finish_lock"' EXIT
+}
+
+# ensure_worktrees_excluded: same rule as the rename hook's (cc-gitflow-regulator.sh).
+ensure_worktrees_excluded() {
+  mkdir -p "$common_dir/info"
+  grep -qs '^\.claude/worktrees/$' "$common_dir/info/exclude" \
+    || printf '.claude/worktrees/\n' >> "$common_dir/info/exclude"
 }
 
 # require_clean_tree: untracked files are allowed on purpose (a local .claude/
