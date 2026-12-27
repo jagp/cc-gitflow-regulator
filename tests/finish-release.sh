@@ -249,6 +249,21 @@ check "into main by PR: develop checked out elsewhere refuses before pushing or 
   'echo "$out" | grep -q exit=2 && echo "$out" | grep -q "is checked out at" && git show-ref -q --verify refs/heads/release/0.4.0 && ! git ls-remote --exit-code origin refs/heads/release/0.4.0 >/dev/null'
 git worktree remove --force ../wt-develop
 
+# gitflow.release.prOpenedCommand: run once the PR into main is open, so
+# release automation starts right away.
+pr_opened; git config gitflow.release.prOpenedCommand 'echo "ran for $GITFLOW_PR_BRANCH" >> "$SCRATCH_LOG"'
+out="$(finr release finish 2>&1)"
+check "prOpenedCommand runs once the PR is open, knowing the branch" \
+  'echo "$out" | grep -q exit=0 && grep -q "^gh pr create" "$SCRATCH_LOG" && [ "$(tail -1 "$SCRATCH_LOG")" = "ran for release/0.4.0" ] && echo "$out" | grep -q "^ok: ran gitflow.release.prOpenedCommand"'
+finr release finish >/dev/null 2>&1
+check "prOpenedCommand runs again when a re-run updates the open PR" '[ "$(grep -c "^ran for" "$SCRATCH_LOG")" = 2 ]'
+pr_opened; git config gitflow.release.prOpenedCommand 'echo "no such workflow" >&2; exit 7'
+out="$(finr release finish 2>&1)"
+check "a failing prOpenedCommand is a warning; the release goes on" \
+  'echo "$out" | grep -q exit=0 && echo "$out" | grep -q "^warn: .*prOpenedCommand.*exit 7.*no such workflow" && echo "$out" | grep -q "^next: "'
+opened; git config gitflow.release.prOpenedCommand 'echo ran >> "$SCRATCH_LOG"'; reset_gh; finr release finish >/dev/null 2>&1
+check "prOpenedCommand does not run when no PR is opened" '! grep -q "^ran" "$SCRATCH_LOG" 2>/dev/null'
+
 pr_opened; finr release finish >/dev/null 2>&1; merge_on_origin squash main release/0.4.0
 out="$(finr release finish 2>&1)"
 check "into main by PR: a squash-merged PR refuses (no merge commit to tag)" \

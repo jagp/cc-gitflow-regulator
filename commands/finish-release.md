@@ -41,7 +41,8 @@ Exit codes:
   At the PR into main, finish deletes the local branch (origin holds it) and
   leaves the checkout on the merge-back branch (`develop`, or for a hotfix the
   open release). Say so, and that `git switch <type>/<version>`
-  brings it back for changes. Once the user has merged the PR, running
+  brings it back for changes. If `gitflow.release.prOpenedCommand` is set, finish
+  ran it and says so (`ok: ran ...`, or a `warn:` line to relay). Once the user has merged the PR, running
   `/finish-<type>` again restores the branch from origin and carries on.
   If the tag is already on origin (release automation, or another clone, finished
   it), finish stops and changes nothing: pull `main` and `develop`, and the local
