@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0 — unreleased
+
+### Added
+
+- many branches onto one tested branch
+- run a command once the release PR is open
+
+### Fixed
+
+- take the finish lock with a redirect, not mkdir
+- sit out refs that git's own maintenance locks
+- check the finish lock five times a second
+- parallel finishes take turns instead of colliding
+
 ## 1.3.0 — 2026-11-15
 
 ### Added
