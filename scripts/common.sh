@@ -210,7 +210,7 @@ long_lived_branches() {
 #   - the takeover has its own guard folder: without it, two waiters could both
 #     see the dead pid, and the slower one would delete the faster one's NEW lock
 lock_main_checkout() {
-  local lock="$common_dir/cc-gitflow-finish.lock" waited=0 holder
+  local lock="$common_dir/cc-gitflow-finish.lock" began="$SECONDS" told=0 holder
   local limit="${CC_GITFLOW_REGULATOR_LOCK_WAIT:-600}"
   until mkdir "$lock" 2>/dev/null; do
     holder="$(cat "$lock/pid" 2>/dev/null)"
@@ -219,10 +219,10 @@ lock_main_checkout() {
       rmdir "$lock.takeover"
       continue
     fi
-    [ "$waited" -lt "$limit" ] \
+    [ $((SECONDS - began)) -lt "$limit" ] \
       || fail "another finish (process ${holder:-unknown}) has held the main checkout for ${limit}s — run this again once it is done; if nothing is running, delete $lock and $lock.takeover"
-    [ "$waited" = 0 ] && echo "ok: another finish is using the main checkout — waiting for it"
-    sleep 1; waited=$((waited + 1))
+    [ "$told" = 0 ] && echo "ok: another finish is using the main checkout — waiting for it"
+    told=1; sleep 0.2
   done
   finish_lock="$lock"
   trap 'rm -rf "$finish_lock"' EXIT
