@@ -24,14 +24,14 @@ check "no branch, worktree or lock left behind" \
   '[ -z "$(git for-each-ref refs/heads/feature/)" ] && [ "$(git worktree list | wc -l)" -eq 1 ] && [ ! -e .git/cc-gitflow-finish.lock ]'
 
 # --- the lock itself ----------------------------------------------------------------
-fresh; wt a 2>/dev/null; mkdir .git/cc-gitflow-finish.lock; sh -c 'echo $$' > .git/cc-gitflow-finish.lock/pid
+fresh; wt a 2>/dev/null; sh -c 'echo $$' > .git/cc-gitflow-finish.lock
 out="$(fin finish feature/a 2>&1)"
 check "a lock left by a dead process is taken over" 'echo "$out" | grep -q exit=0 && [ ! -e .git/cc-gitflow-finish.lock ]'
-wt b 2>/dev/null; mkdir .git/cc-gitflow-finish.lock; echo $$ > .git/cc-gitflow-finish.lock/pid
+wt b 2>/dev/null; echo $$ > .git/cc-gitflow-finish.lock
 out="$(CC_GITFLOW_REGULATOR_LOCK_WAIT=1 fin finish feature/b 2>&1)"
 check "a live lock: waits, then refuses, touches nothing and leaves the lock" \
-  'echo "$out" | grep -q exit=2 && echo "$out" | grep -q "another finish" && [ -d .git/cc-gitflow-finish.lock ] && [ -d .claude/worktrees/b ]'
-rm -r .git/cc-gitflow-finish.lock
+  'echo "$out" | grep -q exit=2 && echo "$out" | grep -q "another finish" && [ -f .git/cc-gitflow-finish.lock ] && [ -d .claude/worktrees/b ]'
+rm .git/cc-gitflow-finish.lock
 
 # --- something else holds the base's ref for a moment (git packing refs, on a slow disk) --
 fresh; wt r 2>/dev/null; : > .git/refs/heads/develop.lock; (sleep 1; rm -f .git/refs/heads/develop.lock) &

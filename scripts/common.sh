@@ -24,6 +24,7 @@
 #   integration_branch         CC_GITFLOW_REGULATOR_BASE if set, else gitflow.branch.develop, else develop, else dev
 #   long_lived_branches        every name a branch's work may rest in for good
 #   steady_git                 make this script's git calls sit out ref locks
+#   create_new <file> <text>   create a file only if absent; one winner in a race
 #   lock_main_checkout         wait for our turn to change the main checkout
 #   ensure_worktrees_excluded  keep .claude/worktrees/ out of the index
 #   require_clean_tree <dir>   refuse when tracked files have uncommitted changes
@@ -220,22 +221,28 @@ steady_git() {
   export GIT_CONFIG_COUNT="$n"
 }
 
+# create_new <file> <text>: create <file>, only if it is not there yet. Of many
+# processes trying at once, exactly one succeeds. This is bash's own noclobber
+# redirect, not mkdir: the Rust mkdir (uutils, Ubuntu 25.10 on) can report
+# success to two at once. flock is missing on macOS and Git Bash.
+create_new() { (set -C; echo "$2" > "$1") 2>/dev/null; }
+
 # lock_main_checkout: one finish at a time. Finishing switches, merges and
 # pushes in the ONE main checkout, so agents finishing at the same moment
-# would trip over each other's half-done merge. Each takes this lock (a folder:
-# mkdir is atomic everywhere, flock is not on macOS or Git Bash) and the rest
-# wait, up to CC_GITFLOW_REGULATOR_LOCK_WAIT seconds (default 600). Released on exit.
-#   - the holder's pid is inside; a lock whose holder died is taken over
-#   - the takeover has its own guard folder: without it, two waiters could both
+# would trip over each other's half-done merge. Each takes this lock (a file
+# holding its pid) and the rest wait, up to CC_GITFLOW_REGULATOR_LOCK_WAIT
+# seconds (default 600). Released on exit.
+#   - a lock whose holder died is taken over
+#   - the takeover has its own guard file: without it, two waiters could both
 #     see the dead pid, and the slower one would delete the faster one's NEW lock
 lock_main_checkout() {
   local lock="$common_dir/cc-gitflow-finish.lock" began="$SECONDS" told=0 holder
   local limit="${CC_GITFLOW_REGULATOR_LOCK_WAIT:-600}"
-  until mkdir "$lock" 2>/dev/null; do
-    holder="$(cat "$lock/pid" 2>/dev/null)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && mkdir "$lock.takeover" 2>/dev/null; then
-      [ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ] && rm -rf "$lock"
-      rmdir "$lock.takeover"
+  until create_new "$lock" "$$"; do
+    holder="$(cat "$lock" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && create_new "$lock.takeover" "$$"; then
+      [ "$(cat "$lock" 2>/dev/null)" = "$holder" ] && rm -f "$lock"
+      rm -f "$lock.takeover"
       continue
     fi
     [ $((SECONDS - began)) -lt "$limit" ] \
@@ -244,8 +251,7 @@ lock_main_checkout() {
     told=1; sleep 0.2
   done
   finish_lock="$lock"
-  trap 'rm -rf "$finish_lock"' EXIT
-  echo "$$" > "$lock/pid"
+  trap 'rm -f "$finish_lock"' EXIT
 }
 
 # ensure_worktrees_excluded: same rule as the rename hook's (cc-gitflow-regulator.sh).
