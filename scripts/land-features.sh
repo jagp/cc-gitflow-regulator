@@ -44,6 +44,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ "$mode" = land ] && steady_git
+
 # --- 1. the base and the branches ---------------------------------------------
 [ -n "$base" ] || base="$(integration_branch)"
 [ -n "$base" ] || fail "no local base branch (develop/dev) — pass --base <branch>"

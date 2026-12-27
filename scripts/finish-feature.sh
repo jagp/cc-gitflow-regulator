@@ -115,6 +115,10 @@ if [ "$mode" = "delete-remote" ]; then
   fail "origin/$remote_branch was not deleted — it moved since finish checked it (someone pushed), or origin is unreachable"
 fi
 
+# Agents may finish many branches at the same moment. One at a time from here
+# on, before anything is looked up: branches and worktrees change under us.
+if [ "$mode" = finish ]; then steady_git; lock_main_checkout; fi
+
 # --- resolve target branch ---------------------------------------------------
 print_candidates() {
   local list; list="$(G for-each-ref --format='%(refname:short)' \
@@ -399,9 +403,6 @@ if [ "$mode" = "plan" ]; then
 fi
 
 # ============================== finish =======================================
-# Agents may finish many branches at the same moment: from here on, one at a time.
-lock_main_checkout
-
 # Phase 1: preflight — never start a merge we may not be able to complete.
 # -uno: untracked files (e.g. .claude/worktrees/ itself) never block a finish;
 # tracked modifications do. .claude/worktrees is excluded entirely: worktrees

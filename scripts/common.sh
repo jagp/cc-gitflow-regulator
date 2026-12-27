@@ -23,6 +23,7 @@
 #   production_branch          gitflow.branch.master if set, else main, else master
 #   integration_branch         CC_GITFLOW_REGULATOR_BASE if set, else gitflow.branch.develop, else develop, else dev
 #   long_lived_branches        every name a branch's work may rest in for good
+#   steady_git                 make this script's git calls sit out ref locks
 #   lock_main_checkout         wait for our turn to change the main checkout
 #   ensure_worktrees_excluded  keep .claude/worktrees/ out of the index
 #   require_clean_tree <dir>   refuse when tracked files have uncommitted changes
@@ -199,6 +200,24 @@ integration_branch() {
 # Used by finish-feature.sh (cleanup) and prune-merged.sh (session pruning).
 long_lived_branches() {
   echo "develop dev main master ${CC_GITFLOW_REGULATOR_BASE:-}"     "$(G config --get gitflow.branch.develop 2>/dev/null)" "$(G config --get gitflow.branch.master 2>/dev/null)"
+}
+
+# steady_git: settings for every git call this script makes from here on.
+#   - git starts maintenance (gc, pack-refs) by itself after merges and fetches,
+#     and newer versions detach it: it then locks refs at a random later moment,
+#     and the next merge fails. Keep it in the foreground, so it ends with the
+#     command that started it.
+#   - someone else's (an agent committing in its worktree) can still hold a ref:
+#     wait up to 10s for it, instead of git's 0.1s (1s for packed refs).
+# Passed by environment (git 2.31+), added after any the caller already set.
+steady_git() {
+  local setting n="${GIT_CONFIG_COUNT:-0}"
+  for setting in maintenance.autoDetach=false gc.autoDetach=false \
+                 core.filesRefLockTimeout=10000 core.packedRefsTimeout=10000; do
+    export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
+    n=$((n + 1))
+  done
+  export GIT_CONFIG_COUNT="$n"
 }
 
 # lock_main_checkout: one finish at a time. Finishing switches, merges and

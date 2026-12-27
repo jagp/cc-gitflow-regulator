@@ -11,6 +11,7 @@ for i in $(seq "$N"); do fin finish "feature/f$i" > "$SCRATCH/out.$i" 2>&1 & don
 echo "info: $(landed develop) of $N on develop, $(landed origin/develop) of $N on origin/develop," \
   "$(grep -l '^conflict:' "$SCRATCH"/out.* | wc -l | tr -d ' ') reported as conflicts," \
   "$(git status --porcelain -uno | wc -l | tr -d ' ') uncommitted change(s) in the main checkout"
+for f in $(grep -Lx exit=0 "$SCRATCH"/out.*); do sed "s|^|FAIL  ${f##*/}: |" "$f"; done   # what went wrong, for the log
 check "all $N land on develop" '[ "$(landed develop)" = "$N" ]'
 check "all $N reach origin" '[ "$(landed origin/develop)" = "$N" ]'
 check "every run exits 0" '[ "$(grep -lx exit=0 "$SCRATCH"/out.* | wc -l)" -eq "$N" ]'
@@ -27,6 +28,11 @@ out="$(CC_GITFLOW_REGULATOR_LOCK_WAIT=1 fin finish feature/b 2>&1)"
 check "a live lock: waits, then refuses, touches nothing and leaves the lock" \
   'echo "$out" | grep -q exit=2 && echo "$out" | grep -q "another finish" && [ -d .git/cc-gitflow-finish.lock ] && [ -d .claude/worktrees/b ]'
 rm -r .git/cc-gitflow-finish.lock
+
+# --- something else holds the base's ref for a moment (git packing refs, on a slow disk) --
+fresh; wt r 2>/dev/null; : > .git/refs/heads/develop.lock; (sleep 1; rm -f .git/refs/heads/develop.lock) &
+out="$(fin finish feature/r 2>&1)"; wait
+check "a briefly locked ref is waited for" 'echo "$out" | grep -q exit=0 && git cat-file -e develop:r.txt'
 
 # --- a merge that fails without a conflict is not called one ------------------------
 fresh; wt c 2>/dev/null; echo mine > c.txt   # untracked here, added by the branch
