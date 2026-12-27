@@ -54,6 +54,7 @@
 # Configuration: CC_GITFLOW_REGULATOR_PREFIX, CC_GITFLOW_REGULATOR_BASE (same as hooks),
 # CC_GITFLOW_REGULATOR_FEATURE_MERGE / gitflow.feature.merge (pr | push | local,
 # default push),
+# CC_GITFLOW_REGULATOR_LOCK_WAIT (seconds to wait for another finish, default 600),
 # CC_GITFLOW_REGULATOR_JOBS_DIR (job-state location; default ~/.claude/jobs — meant
 # for tests).
 set -u
@@ -398,6 +399,9 @@ if [ "$mode" = "plan" ]; then
 fi
 
 # ============================== finish =======================================
+# Agents may finish many branches at the same moment: from here on, one at a time.
+lock_main_checkout
+
 # Phase 1: preflight — never start a merge we may not be able to complete.
 # -uno: untracked files (e.g. .claude/worktrees/ itself) never block a finish;
 # tracked modifications do. .claude/worktrees is excluded entirely: worktrees
@@ -477,11 +481,17 @@ if G rev-parse -q --verify "@{upstream}" >/dev/null 2>&1; then
 fi
 if [ "$ahead" = "0" ]; then
   echo "ok: $branch is already contained in $base — skipping merge"
-elif G merge --no-ff --no-edit -m "Merge branch '$branch' into $base" "$branch" >/dev/null 2>&1; then
+elif merge_output="$(G merge --no-ff --no-edit -m "Merge branch '$branch' into $base" "$branch" 2>&1)"; then
   echo "ok: merged $branch into $base (--no-ff): $(G rev-parse --short HEAD)"
 else
   conflicts="$(G diff --name-only --diff-filter=U 2>/dev/null)"
   G merge --abort 2>/dev/null
+  # No conflicted file: git failed for another reason (a file in the way, a
+  # lock, a commit hook). A PR would not help, so say what git said and stop.
+  if [ -z "$conflicts" ]; then
+    printf '%s\n' "$merge_output" | sed 's/^/git: /' >&2
+    fail "git could not merge $branch into $base, and it is not a conflict — nothing was merged or pushed; fix the above and re-run"
+  fi
   echo "conflict: merge of $branch into $base conflicts on:"
   printf '%s\n' "$conflicts" | sed 's/^/conflict:   /'
   if G remote get-url origin >/dev/null 2>&1; then

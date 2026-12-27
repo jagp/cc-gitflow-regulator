@@ -23,6 +23,8 @@
 #   production_branch          gitflow.branch.master if set, else main, else master
 #   integration_branch         CC_GITFLOW_REGULATOR_BASE if set, else gitflow.branch.develop, else develop, else dev
 #   long_lived_branches        every name a branch's work may rest in for good
+#   lock_main_checkout         wait for our turn to change the main checkout
+#   ensure_worktrees_excluded  keep .claude/worktrees/ out of the index
 #   require_clean_tree <dir>   refuse when tracked files have uncommitted changes
 #   shell_test_suites <dir>    the *.sh test scripts in tests/ or test/
 #   detect_tests <dir>         one "test: <command>   (from <signal>)" line per runner
@@ -197,6 +199,41 @@ integration_branch() {
 # Used by finish-feature.sh (cleanup) and prune-merged.sh (session pruning).
 long_lived_branches() {
   echo "develop dev main master ${CC_GITFLOW_REGULATOR_BASE:-}"     "$(G config --get gitflow.branch.develop 2>/dev/null)" "$(G config --get gitflow.branch.master 2>/dev/null)"
+}
+
+# lock_main_checkout: one finish at a time. Finishing switches, merges and
+# pushes in the ONE main checkout, so agents finishing at the same moment
+# would trip over each other's half-done merge. Each takes this lock (a folder:
+# mkdir is atomic everywhere, flock is not on macOS or Git Bash) and the rest
+# wait, up to CC_GITFLOW_REGULATOR_LOCK_WAIT seconds (default 600). Released on exit.
+#   - the holder's pid is inside; a lock whose holder died is taken over
+#   - the takeover has its own guard folder: without it, two waiters could both
+#     see the dead pid, and the slower one would delete the faster one's NEW lock
+lock_main_checkout() {
+  local lock="$common_dir/cc-gitflow-finish.lock" waited=0 holder
+  local limit="${CC_GITFLOW_REGULATOR_LOCK_WAIT:-600}"
+  until mkdir "$lock" 2>/dev/null; do
+    holder="$(cat "$lock/pid" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && mkdir "$lock.takeover" 2>/dev/null; then
+      [ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ] && rm -rf "$lock"
+      rmdir "$lock.takeover"
+      continue
+    fi
+    [ "$waited" -lt "$limit" ] \
+      || fail "another finish (process ${holder:-unknown}) has held the main checkout for ${limit}s — run this again once it is done; if nothing is running, delete $lock and $lock.takeover"
+    [ "$waited" = 0 ] && echo "ok: another finish is using the main checkout — waiting for it"
+    sleep 1; waited=$((waited + 1))
+  done
+  finish_lock="$lock"
+  trap 'rm -rf "$finish_lock"' EXIT
+  echo "$$" > "$lock/pid"
+}
+
+# ensure_worktrees_excluded: same rule as the rename hook's (cc-gitflow-regulator.sh).
+ensure_worktrees_excluded() {
+  mkdir -p "$common_dir/info"
+  grep -qs '^\.claude/worktrees/$' "$common_dir/info/exclude" \
+    || printf '.claude/worktrees/\n' >> "$common_dir/info/exclude"
 }
 
 # require_clean_tree: untracked files are allowed on purpose (a local .claude/
