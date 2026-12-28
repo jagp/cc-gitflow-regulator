@@ -10,8 +10,8 @@ feature's own tests on the result. **The number that matters: the share of tasks
 
 ## Before you spend anything
 
-You need Docker running, git, Python 3.9 or later, and about 40 GB of free disk (one task's images can take
-over 25 GB; they are deleted after each task). The benchmark's images are
+You need Docker running, git, Python 3.9 or later, and about 40 GB of free disk (one task's image can take over
+12 GB; each is deleted after its task). The benchmark's images are
 built for Intel/AMD Linux; on an Apple Silicon Mac they run emulated, which is slower and not tested here.
 
 Try the free arm on one task first. It checks your setup without a key:
@@ -66,6 +66,8 @@ transcript could contain your API key, if the agent happened to print its enviro
   reach `api.anthropic.com` only.
 - Before a task costs anything, the benchmark's own reference merge must pass every feature on your machine.
   Otherwise the task is skipped.
+- A feature whose tests fail is tested once more, for both arms and the reference merge; `passed_on_retry` in the
+  results names any that then passed. CooperBench itself runs them once.
 - Four of the twelve repositories are held out for the final check, and the runner refuses them.
 - The projects are public and older, so the model may know them. Read the score with that in mind.
 

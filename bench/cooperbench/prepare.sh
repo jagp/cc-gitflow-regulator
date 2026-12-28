@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turns the task's checkout into "N finished branches": runs while the image is built.
+# Turns the task's checkout into "N finished branches", before the arm starts.
 #   1. Drop the upstream history. It holds the project's later commits, so the
 #      real merged features could be read straight out of it.
 #   2. One commit on `base`: exactly the files upstream tracked.
@@ -11,10 +11,11 @@ git config --global --add safe.directory /workspace/repo
 git config --global user.name bench; git config --global user.email bench@example.invalid
 git reset -q --hard HEAD
 git ls-files -z > /tmp/tracked
-rm -rf .git; git init -q -b base
+rm -rf .git /usr/local/bin/runner.sh   # the runner names the test files
+git init -q -b base
 git add -f --pathspec-from-file=/tmp/tracked --pathspec-file-nul
 git commit -q -m base; rm /tmp/tracked
-for dir in $(ls -d /opt/features/* | sort -V); do
+for dir in $(ls -d /bench/features/* | sort -V); do
   number="${dir##*/}"
   git switch -q -c "feature/$number" base
   git apply --index --ignore-whitespace "$dir/feature.patch" 2>/dev/null \

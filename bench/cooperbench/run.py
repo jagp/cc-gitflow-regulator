@@ -26,7 +26,9 @@ DATASET_COMMIT = "5dc92519f5970f441063af6370fd46c52fc7cb6f"
 SDK_VERSION = "0.2.205"
 API_HOST = "api.anthropic.com:443"
 PLATFORM = "linux/amd64"  # the only one the benchmark's images are built for
+SDK_VOLUME = f"cooperbench-agent-sdk-{SDK_VERSION}"
 NETWORK, PROXY = "cooperbench-agent", "cooperbench-proxy"
+DISK_GB = 25     # one image unpacks to over 12 GB, on top of its download and the test runs
 RESERVE = 2.0    # dollars kept back: the limit is checked between turns, so a task can end a little over it
 MINIMUM = 1.0    # do not start a task with less than this to spend
 
@@ -122,17 +124,17 @@ def pull(image):
         sh("docker", "pull", "-q", "--platform", PLATFORM, image)
 
 
-def merge_image(task):
-    return f"cooperbench-merge-{task.replace('/', '-').lower()}"
-
-
-def remove_images(task):
-    """Some tasks need over 12 GB: drop their images before the next one."""
-    sh("docker", "rmi", merge_image(task), task_image(task), check=False)
-
-
 def features(task):
     return sorted(int(p.name[7:]) for p in (dataset() / "dataset" / task).glob("feature*"))
+
+
+def require_disk():
+    """A full disk makes tests fail that have nothing wrong with them. Asked inside
+    a container: on a Mac or Windows, Docker's disk is not the computer's."""
+    pull("python:3.12-slim")
+    free = int(sh("docker", "run", "--rm", "python:3.12-slim", "df", "--output=avail", "-B1G", "/").stdout.split()[-1])
+    if free < DISK_GB:
+        sys.exit(f"stopped: Docker has {free} GB of free disk, and a task needs up to {DISK_GB}. Free some, then run the same command")
 
 
 # --- scoring -------------------------------------------------------------------------
@@ -159,10 +161,19 @@ def score_one(task, number, patch, folder):
     return {"passed": done.returncode == 0 and tests["passed"] > 0, "tests": tests}
 
 
+def score_twice(task, number, patch, folder):
+    """A failure is run once more, for every arm alike, so that a busy machine or a
+    test that fails at random does not decide the result. `retried` marks those."""
+    first = score_one(task, number, patch, folder)
+    if first["passed"] or first.get("why") == "nothing landed":
+        return first
+    return {**score_one(task, number, patch, folder), "retried": True}
+
+
 def score(task, patch, folder, jobs):
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         numbers = features(task)
-        return dict(zip(numbers, pool.map(lambda n: score_one(task, n, patch, folder), numbers)))
+        return dict(zip(numbers, pool.map(lambda n: score_twice(task, n, patch, folder), numbers)))
 
 
 def scoring_works(task, jobs):
@@ -180,22 +191,26 @@ def scoring_works(task, jobs):
 
 
 # --- merging ----------------------------------------------------------------------------
-def build(task):
-    """The merge image for a task. Its build context holds no tests and no answers."""
-    tag = merge_image(task)
-    with tempfile.TemporaryDirectory(dir=WORK) as context:
-        for name in ("Dockerfile", "prepare.sh", "merge-git.sh", "agent.py"):
-            shutil.copy(HERE / name, context)
-        for number in features(task):
-            target = pathlib.Path(context, "features", str(number))
-            target.mkdir(parents=True)
-            for name in ("feature.patch", "feature.md"):
-                shutil.copy(dataset() / "dataset" / task / f"feature{number}" / name, target)
-        sh("docker", "build", "--progress", "plain", "--platform", PLATFORM, "-t", tag, *BUILD_ARGS,
-           "--build-arg", f"TASK_IMAGE={task_image(task)}",
-           "--build-arg", f"BASE_IMAGE={DEBIAN_TWIN.get(task, task_image(task))}",
-           "--build-arg", f"SDK_VERSION={SDK_VERSION}", context)
-    return tag
+def install_sdk():
+    """Python and the SDK in a volume, once per SDK version, shared by all tasks."""
+    if sh("docker", "volume", "inspect", SDK_VOLUME, check=False).returncode:
+        print("building the agent's tools (once)", flush=True)
+        sh("docker", "build", "--progress", "plain", "--platform", PLATFORM, "-t", SDK_VOLUME, *BUILD_ARGS,
+           "--build-arg", f"SDK_VERSION={SDK_VERSION}", "-f", HERE / "Dockerfile", HERE)
+        # Docker fills a new named volume from the image's folder at that path.
+        sh("docker", "run", "--rm", "--platform", PLATFORM, "-v", f"{SDK_VOLUME}:/opt/cooperbench", SDK_VOLUME, "true")
+
+
+def merge_input(task, folder):
+    """What the container gets to see: scripts, feature patches and descriptions.
+    No tests, no reference merge."""
+    for name in ("prepare.sh", "merge-git.sh", "agent.py"):
+        shutil.copy(HERE / name, folder)
+    for number in features(task):
+        target = pathlib.Path(folder, "features", str(number))
+        target.mkdir(parents=True)
+        for name in ("feature.patch", "feature.md"):
+            shutil.copy(dataset() / "dataset" / task / f"feature{number}" / name, target)
 
 
 def start_proxy():
@@ -209,24 +224,35 @@ def start_proxy():
 
 def merge(task, arm, folder, limit, args):
     """Run one arm in its container. Returns (landed patch, what the agent reported)."""
-    tag, name = build(task), f"cooperbench-merge-{os.getpid()}"
+    name, image, twin = f"cooperbench-merge-{os.getpid()}", task_image(task), DEBIAN_TWIN.get(task)
     if arm == "git":
-        command, extra, seconds = ["bash", "/opt/bench/merge-git.sh"], ["--network", "none"], 600
+        command, extra, seconds = "bash /bench/merge-git.sh", ["--network", "none"], 600
     else:
-        command, seconds = ["/opt/agent/bin/python", "/opt/bench/agent.py"], 60 * args.minutes + 300
-        extra = ["--network", NETWORK, "-e", "ANTHROPIC_API_KEY",  # by name: the value never shows in a command line
+        command, seconds = "exec /opt/cooperbench/agent/bin/python /bench/agent.py", 60 * args.minutes + 300
+        extra = ["--network", NETWORK, "-v", f"{SDK_VOLUME}:/opt/cooperbench:ro",
+                 "-e", "ANTHROPIC_API_KEY",  # by name: the value never shows in a command line
                  "-e", f"HTTPS_PROXY=http://{PROXY}:3128", "-e", f"BENCH_MODEL={args.model}", "-e", f"BENCH_LIMIT={limit}",
                  "-e", f"BENCH_MINUTES={args.minutes}", "-e", "IS_SANDBOX=1",
                  "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
+    volumes = []
+    if twin:  # carry the checkout and Go's module cache over to the Debian image
+        volumes = ["-v", f"{name}-workspace:/workspace", "-v", f"{name}-go:/go"]
+        sh("docker", "run", "--rm", "--platform", PLATFORM, *volumes, "--entrypoint", "true", image)
+        pull(twin)
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        done = sh("docker", "run", "--rm", "--name", name, "--platform", PLATFORM, *extra, "-v", f"{folder}:/out", tag, *command,
-                  check=False, timeout=seconds)
+        with tempfile.TemporaryDirectory(dir=WORK) as given:
+            merge_input(task, given)
+            done = sh("docker", "run", "--rm", "--name", name, "--platform", PLATFORM, *extra, *volumes, "-v", f"{folder}:/out",
+                      "-v", f"{given}:/bench:ro", "-w", "/workspace/repo", "--entrypoint", "bash", twin or image,
+                      "-c", f"bash /bench/prepare.sh && {command}", check=False, timeout=seconds)
         (folder / "container.log").write_text(done.stdout + done.stderr)
     except subprocess.TimeoutExpired:
         pass
     finally:
         sh("docker", "rm", "-f", name, check=False)
+        if twin:
+            sh("docker", "volume", "rm", f"{name}-workspace", f"{name}-go", check=False)
     report = folder / "agent.json"
     return (read_patch(folder / "landed.patch"),
             json.loads(report.read_text()) if report.exists() else {"cost": None, "ended": "container died"})
@@ -287,6 +313,7 @@ def main():
     WORK.mkdir(exist_ok=True)
     if args.arm == "claude":
         confirm_billing(args.budget)
+        install_sdk()
         start_proxy()
     try:
         for task in args.tasks:
@@ -295,10 +322,11 @@ def main():
                    (task, args.arm, args.model if args.arm == "claude" else None) for e in events):
                 continue  # done in an earlier run
             print(f"{task} ({len(features(task))} features)", flush=True)
+            require_disk()
             pull(task_image(task))
             if not scoring_works(task, args.jobs):
                 if not args.keep_images:
-                    remove_images(task)
+                    sh("docker", "rmi", task_image(task), check=False)
                 continue
             run, limit = f"{task}/{args.arm}/{int(time.time())}", 0
             folder = RESULTS / args.arm / run.replace("/", "-")
@@ -307,7 +335,6 @@ def main():
                 if limit is None:
                     print(f"  stopped: ${spent(events):.2f} of ${args.budget:g} is spent, too little is left for another task")
                     break
-                build(task)  # before the money starts counting
                 record(event="start", run=run, limit=limit)
             patch, report = merge(task, args.arm, folder, limit, args)
             if args.arm == "claude":
@@ -324,11 +351,12 @@ def main():
             landed = [n for n, s in scores.items() if s["passed"]]
             record(event="score", run=run, task=task, arm=args.arm, model=args.model if args.arm == "claude" else None,
                    landed=len(landed), features=len(scores), failed=[n for n in scores if n not in landed],
+                   passed_on_retry=[n for n in landed if scores[n].get("retried")],
                    seconds=report.get("seconds"), turns=report.get("turns"), key_source=report.get("key_source"),
                    claude_code=report.get("claude_code"), ended=report["ended"] if args.arm == "claude" else None)
             print(f"  {len(landed)} of {len(scores)} features pass" + (f", ${report['cost']:.2f}" if report.get("cost") else ""), flush=True)
             if not args.keep_images:
-                remove_images(task)
+                sh("docker", "rmi", task_image(task), check=False)
     finally:
         if args.arm == "claude":
             sh("docker", "rm", "-f", PROXY, check=False)
