@@ -161,19 +161,17 @@ def score_one(task, number, patch, folder):
     return {"passed": done.returncode == 0 and tests["passed"] > 0, "tests": tests}
 
 
-def score_twice(task, number, patch, folder):
-    """A failure is run once more, for every arm alike, so that a busy machine or a
-    test that fails at random does not decide the result. `retried` marks those."""
-    first = score_one(task, number, patch, folder)
-    if first["passed"] or first.get("why") == "nothing landed":
-        return first
-    return {**score_one(task, number, patch, folder), "retried": True}
-
-
 def score(task, patch, folder, jobs):
+    """Every feature's result. A failure is run once more, for every arm alike and
+    with nothing beside it: some tests have tight time limits, and a busy machine or
+    a random failure should not decide the result. `retried` marks those."""
+    numbers = features(task)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        numbers = features(task)
-        return dict(zip(numbers, pool.map(lambda n: score_twice(task, n, patch, folder), numbers)))
+        scores = dict(zip(numbers, pool.map(lambda n: score_one(task, n, patch, folder), numbers)))
+    for number, first in scores.items():
+        if not first["passed"] and first.get("why") != "nothing landed":
+            scores[number] = {**score_one(task, number, patch, folder), "retried": True}
+    return scores
 
 
 def scoring_works(task, jobs):

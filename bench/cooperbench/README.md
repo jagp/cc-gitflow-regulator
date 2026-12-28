@@ -66,12 +66,13 @@ transcript could contain your API key, if the agent happened to print its enviro
   reach `api.anthropic.com` only.
 - Before a task costs anything, the benchmark's own reference merge must pass every feature on your machine.
   Otherwise the task is skipped.
-- A feature whose tests fail is tested once more, for both arms and the reference merge; `passed_on_retry` in the
+- A feature whose tests fail is tested once more, on its own, for both arms and the reference merge; `passed_on_retry` in the
   results names any that then passed. CooperBench itself runs them once.
 - Four of the twelve repositories are held out for the final check, and the runner refuses them.
 - The projects are public and older, so the model may know them. Read the score with that in mind.
 
 ## Behind a proxy
 
-`BENCH_DOCKER_RUN_ARGS` and `BENCH_DOCKER_BUILD_ARGS` add arguments to `docker run` (scoring) and `docker build`. The
+`BENCH_DOCKER_RUN_ARGS` and `BENCH_DOCKER_BUILD_ARGS` add arguments to `docker run` (scoring) and `docker build`. If you
+set a proxy there, also set `NO_PROXY=localhost,127.0.0.1`: some tests talk to a server of their own. The
 build takes an extra certificate as `--secret id=ca,src=<file>`.
