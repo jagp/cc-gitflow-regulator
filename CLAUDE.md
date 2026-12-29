@@ -10,6 +10,7 @@
 - `scripts/common.sh` (roots, switches, branch lookups, test detection) and `scripts/release-lib.sh` (versions, manifests, changelog) - sourced libraries; `scripts/run-tests.sh` runs the detected tests
 - `scripts/prune-merged.sh` - session-start cleanup: delete local branches whose work origin's long-lived branches hold. Modes `plan` / `run` / `session` (the hook)
 - `tests/*.sh` — behaviour tests for the command scripts (`tests/lib.sh` builds a throwaway origin + clone); run them after any script change
+- `bench/cooperbench/` — not part of the plugin: `run.py` scores branch merging on CooperBench tasks (`--arm git` free, `--arm claude` spends API credit). Four repositories are held out (`HELD_OUT`); do not run or read their tasks before the final check
 - `hooks/hooks.json` — wires subcommands to `PostToolUse[EnterWorktree]`, `Stop` (async), `SessionEnd`, and `prune-merged.sh session` to `SessionStart` (startup, resume).
 
 ## Considerations
